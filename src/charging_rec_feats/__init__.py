@@ -50,7 +50,7 @@ class SwapFeaturePipeline:
             fence_service=self.fence_service,
             policy=self.policy,
         )
-        self.norm_service = BatteryNormEncoderService(policy=self.policy)
+        self.norm_service = BatteryNormEncoderService(policy=self.policy, store=self.store)
         self.fallback_service = ZoneBaselineBackupService(policy=self.policy)
         self.cache_service = EdgeCacheValidatorService(self.store, policy=self.policy)
         self.journal_service = SwapFeatureJournalService(self.store)
@@ -107,8 +107,13 @@ class SwapFeaturePipeline:
         )
 
         ref_rows = payload.get("reference_history") or []
-        if ref_rows:
-            self.norm_service.fit_reference(ref_rows)
+        reference_report = self.norm_service.ingest_reference_history(
+            reference_rows=ref_rows,
+            snapshot=snapshot,
+            decision_ts=window_spec.end_ts,
+            bridge_callable=self.schema_service.bridge_reference_row,
+            recorded_at=request_ts,
+        )
 
         stations_raw = payload.get("stations") or []
         station_zones: dict[str, str] = {}
@@ -232,6 +237,7 @@ class SwapFeaturePipeline:
             "batch_id": batch_id,
             "schema": snapshot.to_dict(),
             "window": window_spec.to_dict(),
+            "reference_ingestion": reference_report.to_dict(),
             "reconciliation": recon_report.to_dict(),
             "lineage": lineage_rec.to_dict(),
             "cache_decisions": {sid: dec.to_dict() for sid, dec in sorted(cache_decisions.items())},

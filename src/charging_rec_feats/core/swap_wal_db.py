@@ -180,6 +180,32 @@ class SwapWalStore:
                 summary_json TEXT NOT NULL
             );
             """,
+            """
+            CREATE TABLE IF NOT EXISTS norm_reference_stats (
+                schema_generation INTEGER NOT NULL,
+                param_digest TEXT NOT NULL,
+                feature_name TEXT NOT NULL,
+                sample_count INTEGER NOT NULL,
+                mean REAL NOT NULL,
+                m2 REAL NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (schema_generation, param_digest, feature_name)
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS norm_reference_ingest_ledger (
+                schema_generation INTEGER NOT NULL,
+                row_digest TEXT NOT NULL,
+                feature_names_json TEXT NOT NULL,
+                event_ts INTEGER,
+                ingested_at INTEGER NOT NULL,
+                PRIMARY KEY (schema_generation, row_digest)
+            );
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS idx_norm_ref_stats_generation
+                ON norm_reference_stats (schema_generation, param_digest);
+            """,
         )
         with self.transaction() as conn:
             for stmt in ddl_statements:

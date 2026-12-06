@@ -57,17 +57,49 @@ class WelfordNormEncoder:
     def fit_observations(self, feature_rows: Iterable[Mapping[str, float]]) -> dict[str, WelfordMetricState]:
         """Update Welford statistics using in-bounds finite reference observations."""
         for row in feature_rows:
-            for name, raw_val in sorted(row.items()):
-                val = float(raw_val)
-                if not math.isfinite(val):
-                    continue
-                bounds = self._config.physical_bounds.get(name)
-                if bounds is not None and not (bounds[0] <= val <= bounds[1]):
-                    # Exclude physically impossible sensor glitches from reference distribution.
-                    continue
-                acc = self._accumulators.setdefault(name, _WelfordAccumulator(name))
-                acc.update(val)
+            self.absorb_row(row)
         return self.stats_snapshot()
+
+    def absorb_row(self, row: Mapping[str, float]) -> list[str]:
+        """Absorb one reference row into the in-memory Welford accumulators.
+
+        Non-finite values and values outside configured physical bounds are skipped.
+        Returns the sorted list of canonical feature names actually absorbed.
+        """
+        absorbed: list[str] = []
+        for name, raw_val in sorted(row.items()):
+            val = float(raw_val)
+            if not math.isfinite(val):
+                continue
+            bounds = self._config.physical_bounds.get(name)
+            if bounds is not None and not (bounds[0] <= val <= bounds[1]):
+                # Exclude physically impossible sensor glitches from reference distribution.
+                continue
+            acc = self._accumulators.setdefault(name, _WelfordAccumulator(name))
+            acc.update(val)
+            absorbed.append(name)
+        return absorbed
+
+    def load_accumulator_states(
+        self,
+        persisted: Mapping[str, tuple[int, float, float]],
+    ) -> None:
+        """Replace in-memory accumulators with durable (count, mean, m2) Welford states."""
+        self._accumulators = {}
+        for name in sorted(persisted):
+            count, mean, m2 = persisted[name]
+            acc = _WelfordAccumulator(name)
+            acc.count = int(count)
+            acc.mean = float(mean)
+            acc.m2 = float(m2)
+            self._accumulators[name] = acc
+
+    def accumulator_states(self) -> dict[str, tuple[int, float, float]]:
+        """Return raw durable Welford triples (count, mean, m2) keyed by feature name."""
+        return {
+            name: (acc.count, acc.mean, acc.m2)
+            for name, acc in sorted(self._accumulators.items())
+        }
 
     def stats_snapshot(self) -> dict[str, WelfordMetricState]:
         return {name: acc.snapshot() for name, acc in sorted(self._accumulators.items())}

@@ -68,6 +68,40 @@ class WelfordMetricState:
 
 
 @dataclass(frozen=True)
+class ReferenceIngestionReport:
+    """Audit summary of one point-in-time fenced, idempotent reference ingestion call."""
+
+    schema_generation: int
+    param_digest: str
+    decision_ts: int
+    rows_received: int
+    rows_duplicate_skipped: int
+    rows_future_blocked: int
+    rows_invalid_skipped: int
+    rows_ingested: int
+    feature_observations_ingested: int
+    persisted_feature_count: int
+    blocked_row_digests: tuple[str, ...] = ()
+    duplicate_row_digests: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_generation": self.schema_generation,
+            "param_digest": self.param_digest,
+            "decision_ts": self.decision_ts,
+            "rows_received": self.rows_received,
+            "rows_duplicate_skipped": self.rows_duplicate_skipped,
+            "rows_future_blocked": self.rows_future_blocked,
+            "rows_invalid_skipped": self.rows_invalid_skipped,
+            "rows_ingested": self.rows_ingested,
+            "feature_observations_ingested": self.feature_observations_ingested,
+            "persisted_feature_count": self.persisted_feature_count,
+            "blocked_row_digests": list(self.blocked_row_digests),
+            "duplicate_row_digests": list(self.duplicate_row_digests),
+        }
+
+
+@dataclass(frozen=True)
 class OodAlert:
     """Alert emitted when a station metric violates physical bounds or statistical OOD limits."""
 

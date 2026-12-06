@@ -95,6 +95,15 @@ class StationSchemaEvolverService:
         active = snapshot or self.current_snapshot()
         return [self._registry.bridge_payload(event, active) for event in raw_events]
 
+    def bridge_reference_row(
+        self,
+        raw_row: dict[str, Any],
+        snapshot: SchemaGenerationSnapshot | None = None,
+    ) -> tuple[dict[str, float], dict[str, str]]:
+        """Bridge one reference-history row (legacy units allowed) into canonical units."""
+        active = snapshot or self.current_snapshot()
+        return self._registry.bridge_reference_row(raw_row, active)
+
     def history(self) -> list[dict[str, Any]]:
         """Return chronological WAL schema evolution audit history."""
         return self._registry.list_history()

@@ -37,12 +37,15 @@ core.swap_wal_db (SQLite WAL + 原子 JSON 落盘)
 - `battery_health_pct` → `pack_soh_ratio` (`* 0.01`)
 - `power_draw_w` → `grid_load_kw` (`* 0.001`)
 - 所有未在规则表登记的扩展属性（如 `cabinet_firmware`、`ambient_temp_c`）完整保留在 `extra_attributes`，不得静默丢弃。
+- 归一化参考历史（`reference_history`）中的旧版字段必须先经当前算子世代绑定的同一套桥接规则按单位换算为规范字段，再进入 Welford 参考分布；严禁以分钟、毫秒、百分比、瓦等原始单位直接累加到秒/比例/kW 量纲的统计量中。
 
 ## 3. 时间窗与点时序因果约束
 
 1. **半开窗口**：对请求时刻 `request_ts` 与窗口时长 `window_sec`，聚合区间严格为 `[request_ts - window_sec, request_ts)`，即 `window_start <= event_ts < request_ts`。
 2. **未来事件阻断**：任何 `event_ts >= request_ts` 或 `label_available_ts > request_ts` 的事件必须被 `leakage_time_fence` 拦截并记入 `LeakageViolation`，严禁进入窗口聚合与排序打分。
 3. **单条/拼批不变性**：单站聚合只读取本站通过点时序栅栏的规范事件列表，按 `(event_ts, event_id)` 确定性排序，禁止在聚合阶段引入跨站统计量或可变全局状态。
+4. **参考分布点时序约束**：`reference_history` 中携带观测时间戳（`event_ts` / `reference_ts` / `observed_at` / `timestamp` / `ts`）的参考样本，其时间戳必须严格小于决策时点 `decision_ts`（即窗口右端 `request_ts`）；满足 `event_ts >= decision_ts` 的样本按未来信息泄漏拦截并登记在 `ReferenceIngestionReport.blocked_row_digests`，不得参与均值/方差累计。未携带时间戳的历史基线行视为既有离线历史，正常纳入但仍受幂等去重约束。
+5. **参考分布幂等与固化**：参考样本桥接为规范单位后按内容摘要（canonical JSON SHA-256 摘要）在算子世代维度去重；同一批参考历史重复提交只跳过、不累加，标准化均值/方差不得发生漂移。Welford 三元组 `(count, mean, m2)` 与摄入台账持久化于 SQLite WAL，服务重启后按当前世代水合出完全一致的统计量，保证固定输入的归一化 z-score 与站点引导排序逐位一致。参考统计按 `(schema_generation, param_digest)` 隔离，算子世代演进后新世代从空分布重新积累，不与旧世代互相污染。
 
 ## 4. 四级冷启与离线兜底策略
 
@@ -64,6 +67,8 @@ core.swap_wal_db (SQLite WAL + 原子 JSON 落盘)
 - `schema_generation_history`：全量算子世代演进审计历史。
 - `edge_feature_cache`：主键为绑定 `(station_id, window_start, window_end, schema_generation, param_digest, policy_hash)` 的复合摘要键，状态为 `ACTIVE` / `INVALIDATED` / `EXPIRED`。
 - `feature_lineage_journal`：记录每批次对账结果（零泄漏检查、世代一致检查、缓存一致检查、有限值检查）、`payload_digest` 及原子导出文件路径。
+- `norm_reference_stats`：按 `(schema_generation, param_digest, feature_name)` 固化每个规范特征的 Welford 累计三元组 `(sample_count, mean, m2)` 与更新时间，重启后据此水合内存编码器，确保归一化统计不依赖进程生命周期。
+- `norm_reference_ingest_ledger`：按 `(schema_generation, row_digest)` 记录每条已摄入参考样本的内容摘要、命中特征名、观测时间戳与摄入时间；同一世代内重复提交的相同样本在事务内 `INSERT OR IGNORE` 跳过，从存储层保证重复提交不令均值/方差漂移。
 
 ### 5.2 HTTP 诊断与服务接口
 
@@ -71,6 +76,6 @@ core.swap_wal_db (SQLite WAL + 原子 JSON 落盘)
 - `GET /routes`：列出所有已注册路由。
 - `GET /api/schema`：查看当前活跃算子世代及演进历史。
 - `POST /api/schema/evolve`：携带 `expected_generation` 执行 CAS 演进（冲突返回 HTTP `409 Conflict`），成功后自动清理旧世代缓存。
-- `POST /api/features/build`：执行点时序栅栏、窗口聚合、Welford 编码、多级片区兜底、缓存门控与血缘落盘。
+- `POST /api/features/build`：执行点时序栅栏、窗口聚合、Welford 编码、多级片区兜底、缓存门控与血缘落盘；响应内 `reference_ingestion` 块回报参考历史的接收/摄入/重复跳过/未来拦截/非法跳过行数与固化特征数，供调用方核对参考分布未发生泄漏或漂移。
 - `POST /api/cache/sweep`：按当前活跃世代扫描并失效滞后或过期缓存条目。
 - `GET /api/journal/recent`：查询近期已对账的特征批血缘台账。

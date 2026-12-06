@@ -291,6 +291,45 @@ class GenerationRegistry:
         )
 
     @staticmethod
+    def bridge_reference_row(
+        raw_row: dict[str, Any],
+        snapshot: SchemaGenerationSnapshot,
+    ) -> tuple[dict[str, float], dict[str, str]]:
+        """Bridge a legacy/current reference history row into canonical metric units.
+
+        Mirrors :meth:`bridge_payload` unit rules so old-schema reference data never
+        enters normalization statistics on its original (e.g. ms / percent) scale.
+        Returns the canonical metric mapping and the per-field bridge expressions.
+        """
+        raw_metrics: dict[str, Any] = {}
+        nested = raw_row.get("metrics")
+        if isinstance(nested, dict):
+            raw_metrics.update(nested)
+        for key, value in raw_row.items():
+            if key not in RESERVED_ENVELOPE_KEYS and key not in raw_metrics:
+                raw_metrics[key] = value
+
+        rule_by_legacy = {rule.legacy_field: rule for rule in snapshot.bridge_rules}
+        canonical_metrics: dict[str, float] = {}
+        bridged_fields: dict[str, str] = {}
+
+        for field_name in CANONICAL_METRIC_FIELDS:
+            if field_name in raw_metrics and raw_metrics[field_name] is not None:
+                canonical_metrics[field_name] = _coerce_numeric(raw_metrics[field_name])
+
+        for key, value in sorted(raw_metrics.items()):
+            if key in CANONICAL_METRIC_FIELDS:
+                continue
+            rule = rule_by_legacy.get(key)
+            if rule is not None and value is not None and rule.canonical_field not in canonical_metrics:
+                canonical_metrics[rule.canonical_field] = rule.apply(_coerce_numeric(value))
+                bridged_fields[rule.canonical_field] = (
+                    f"{rule.legacy_field}*{rule.scale_factor}+{rule.offset}"
+                )
+
+        return canonical_metrics, bridged_fields
+
+    @staticmethod
     def _merge_bridge_rules(
         existing: tuple[FieldBridgeRule, ...],
         additions: tuple[FieldBridgeRule, ...],

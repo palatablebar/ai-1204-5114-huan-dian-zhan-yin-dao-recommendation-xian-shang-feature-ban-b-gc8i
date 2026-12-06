@@ -4,6 +4,7 @@ from charging_rec_feats.battery_norm_encoder.contracts import (
     EncodedStationFeatures,
     NormEncoderConfig,
     OodAlert,
+    ReferenceIngestionReport,
     WelfordMetricState,
 )
 from charging_rec_feats.battery_norm_encoder.service import BatteryNormEncoderService
@@ -13,5 +14,6 @@ __all__ = [
     "EncodedStationFeatures",
     "NormEncoderConfig",
     "OodAlert",
+    "ReferenceIngestionReport",
     "WelfordMetricState",
 ]
